@@ -70,6 +70,10 @@ import {
   withScenarioHeadingPath,
 } from "@/utils/scenarioHierarchy";
 import { ScenarioImportDialog } from "./ScenarioImportDialog";
+import { ConfirmActionDialog } from "./ConfirmActionDialog";
+import { DraftRecoveryDialog } from "./DraftRecoveryDialog";
+import { useDraftAutosave } from "./useDraftAutosave";
+import { useLeaveGuard } from "./useLeaveGuard";
 import { MemoPreview } from "@/preview/MemoPreview";
 import { useMemoCollaboration } from "@/collaboration/useMemoCollaboration";
 import { COLLABORATION_DISABLED } from "@/collaboration/workerUrl";
@@ -84,6 +88,13 @@ import {
   type PowerAppsLaunchContext,
 } from "@/collaboration/powerAppsPortal";
 import { createId } from "@/utils/ids";
+import { hasMeaningfulDraftContent } from "@/utils/draftContent";
+import {
+  clearAutosavedDraft,
+  readAutosavedDraft,
+  writeAutosavedDraft,
+  type AutosavedDraft,
+} from "@/utils/draftAutosave";
 import {
   CUSTOM_SECTION_ANCHORS,
   createCustomSection,
@@ -427,9 +438,13 @@ function AppleToolbarButton({
 function SyncPill({
   label,
   tone = "neutral",
+  title,
+  unsaved = false,
 }: {
   label: string;
   tone?: "neutral" | "live" | "saved" | "syncing" | "offline";
+  title?: string;
+  unsaved?: boolean;
 }) {
   const toneClass = {
     neutral: "border-white/18 bg-white/10 text-white/88",
@@ -451,6 +466,8 @@ function SyncPill({
       className={`inline-flex min-h-10 items-center gap-2 rounded-[12px] border px-3.5 text-[12px] font-semibold leading-none shadow-none backdrop-blur ${toneClass}`}
       role="status"
       aria-live="polite"
+      title={title}
+      data-unsaved-pill={unsaved ? "" : undefined}
     >
       <span className={`h-2.5 w-2.5 rounded-full shadow-[0_0_0_3px_rgba(255,255,255,0.7)] ${dotClass}`} aria-hidden="true" />
       {label}
@@ -3359,6 +3376,10 @@ export function MemoBuilderApp() {
   const [powerAppsContext, setPowerAppsContext] = useState<PowerAppsLaunchContext | null>(null);
   const [requestedRoomId, setRequestedRoomId] = useState("");
   const [editorPanePercent, setEditorPanePercent] = useState(40);
+  const [hasDraftContent, setHasDraftContent] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [recoveryCandidate, setRecoveryCandidate] = useState<AutosavedDraft | null>(null);
+  const [recoveryChecked, setRecoveryChecked] = useState(false);
   const draft = useMemoDraftStore((state) => state.draft);
   const hasLoaded = useMemoDraftStore((state) => state.hasLoaded);
   const localDraftError = useMemoDraftStore((state) => state.error);
@@ -3386,6 +3407,52 @@ export function MemoBuilderApp() {
   useEffect(() => {
     initializeFreshDraft();
   }, [initializeFreshDraft]);
+
+  useEffect(() => {
+    // A room link opens a shared draft, so a local recovery prompt would race
+    // with the join flow and restore unrelated solo work. Reading storage and
+    // opening the dialog in a deferred task keeps hydration markup identical.
+    const timer = window.setTimeout(() => {
+      const hasRoomParam = new URL(window.location.href).searchParams.has("room");
+      if (!hasRoomParam) {
+        const candidate = readAutosavedDraft();
+        if (candidate) setRecoveryCandidate(candidate);
+      }
+      setRecoveryChecked(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useLeaveGuard({
+    enabled: hasLoaded && !collaboration.active && !recoveryCandidate,
+    shouldWarn: () => hasMeaningfulDraftContent(draft),
+    onBeforeWarn: () => writeAutosavedDraft(draft),
+  });
+
+  useDraftAutosave(draft, {
+    enabled: hasLoaded && recoveryChecked && !recoveryCandidate && !collaboration.active,
+  });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setHasDraftContent(hasMeaningfulDraftContent(draft));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
+  useEffect(() => {
+    document.title = hasDraftContent && !collaboration.active
+      ? "• Memo Generator"
+      : "Memo Generator";
+  }, [hasDraftContent, collaboration.active]);
+
+  const collaborationWasActiveRef = useRef(false);
+  useEffect(() => {
+    if (collaboration.active && !collaborationWasActiveRef.current) {
+      clearAutosavedDraft();
+    }
+    collaborationWasActiveRef.current = collaboration.active;
+  }, [collaboration.active]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -3507,17 +3574,35 @@ export function MemoBuilderApp() {
     );
   }
 
-  function handleResetDraft() {
-    if (
-      collaboration.active &&
-      !window.confirm("Reset akan menghapus data shared room untuk semua user. Lanjutkan?")
-    ) {
-      return;
-    }
+  function performResetDraft() {
     resetDraft();
+    clearAutosavedDraft();
+    setResetDialogOpen(false);
     setValidationIssues([]);
     setDraftFileError("");
     setExportError("");
+  }
+
+  function requestResetDraft() {
+    if (!collaboration.active && !hasMeaningfulDraftContent(draft)) {
+      performResetDraft();
+      return;
+    }
+    setResetDialogOpen(true);
+  }
+
+  function restoreRecoveredDraft() {
+    if (!recoveryCandidate) return;
+    replaceDraft(recoveryCandidate.draft, "loaded");
+    setRecoveryCandidate(null);
+    setValidationIssues([]);
+    setDraftFileError("");
+    setExportError("");
+  }
+
+  function discardRecoveredDraft() {
+    clearAutosavedDraft();
+    setRecoveryCandidate(null);
   }
 
   function completeDraftImport(nextDraft: MemoDraft) {
@@ -3974,6 +4059,14 @@ export function MemoBuilderApp() {
                 onStart={requestStartCollaboration}
               />
             )}
+            {hasDraftContent && !collaboration.active ? (
+              <SyncPill
+                label="Belum dibagikan"
+                tone="syncing"
+                title="Draft ini belum dibagikan lewat collab. Menutup tab akan meminta konfirmasi."
+                unsaved
+              />
+            ) : null}
             <AppleToolbarButton onClick={saveDraftData}>
               <FileJson size={16} />
               Save
@@ -3985,7 +4078,7 @@ export function MemoBuilderApp() {
               <Upload size={16} />
               {isImportingDraft ? "Loading..." : "Load"}
             </AppleToolbarButton>
-            <AppleToolbarButton onClick={handleResetDraft} tone="danger">
+            <AppleToolbarButton onClick={requestResetDraft} tone="danger">
               <RefreshCcw size={16} />
               Reset
             </AppleToolbarButton>
@@ -4326,6 +4419,25 @@ export function MemoBuilderApp() {
         onKeepComments={() => {
           if (pendingDraftImport) completeDraftImport(pendingDraftImport);
         }}
+      />
+      <DraftRecoveryDialog
+        candidate={recoveryCandidate}
+        onRestore={restoreRecoveredDraft}
+        onDiscard={discardRecoveredDraft}
+      />
+      <ConfirmActionDialog
+        open={resetDialogOpen}
+        title="Reset draft?"
+        description={
+          collaboration.active
+            ? "Reset akan menghapus data shared room untuk semua user. Tindakan ini tidak bisa dibatalkan."
+            : "Semua isian di draft ini akan dihapus. Tindakan ini tidak bisa dibatalkan."
+        }
+        confirmLabel="Reset draft"
+        icon={<RefreshCcw size={19} />}
+        onConfirm={performResetDraft}
+        onCancel={() => setResetDialogOpen(false)}
+        testId="reset-draft"
       />
       <div
         className="fixed bottom-[18px] right-[18px] z-40 flex flex-col gap-2 rounded-[10px] border border-[#c9d3df]/90 bg-white/95 p-2 shadow-[0_16px_34px_rgba(23,32,42,0.16)] backdrop-blur max-[760px]:bottom-3 max-[760px]:right-3 max-[760px]:flex-row"

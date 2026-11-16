@@ -3381,6 +3381,8 @@ test("review comments can be added to a field and focused", async ({ page }) => 
   await expect(page.getByText("Sudah diperbaiki", { exact: true })).toBeVisible();
 
   await page.reload();
+  const recoveryDialog = page.getByRole("dialog", { name: "Draft tersimpan ditemukan" });
+  await recoveryDialog.getByRole("button", { name: "Pulihkan draft" }).click();
   await page.getByRole("button", { name: "Komentar Review" }).click();
   await page.getByRole("button", { name: "Add Comment" }).click();
   await expect(page.getByRole("heading", { name: "Isi nama kolaborator" })).toHaveCount(0);
@@ -4769,15 +4771,20 @@ test("save draft uses the project name followed by MEMO", async ({ page }) => {
   await expect((await downloadPromise).suggestedFilename()).toBe("BDS Web Gen 2 versi 4.3.0_MEMO.json");
 });
 
-test("personal draft resets on reload before collaboration starts", async ({
+test("personal draft is offered for recovery after reload", async ({
   page,
 }) => {
   await page.goto("http://localhost:3002");
   await page.getByLabel("Nama Project").fill("Draft Sementara");
+  await expect(page.getByText("Belum dibagikan", { exact: true })).toBeVisible();
 
   await page.reload();
 
-  await expect(page.getByLabel("Nama Project")).toHaveValue("");
+  const recoveryDialog = page.getByRole("dialog", { name: "Draft tersimpan ditemukan" });
+  await expect(recoveryDialog).toBeVisible();
+  await recoveryDialog.getByRole("button", { name: "Pulihkan draft" }).click();
+
+  await expect(page.getByLabel("Nama Project")).toHaveValue("Draft Sementara");
   await expect(page.getByRole("button", { name: "Start Collab" })).toBeVisible();
   await expect(page.getByText("Personal Draft", { exact: true })).toBeVisible();
 });
