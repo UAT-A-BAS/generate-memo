@@ -2,7 +2,7 @@ import { perihalBodyText } from "@/utils/generatePerihal";
 import { Fragment } from "react";
 import type { MemoDraft, Recipient } from "@/types/memo";
 import type { PreviewBlock, PreviewPage } from "@/pagination/paginate";
-import { isTableSectionContinuation, paginateMemoDraft, sourceBlockId } from "@/pagination/paginate";
+import { isTableSectionContinuation, sourceBlockId } from "@/pagination/paginate";
 import type { RichTextDoc } from "@/types/richText";
 import { formatActivityDateRangeID, formatDateRangeID } from "@/utils/formatDateRangeID";
 import { richTextToHtml, richTextToListItems, richTextToPlainText } from "@/utils/richText";
@@ -869,12 +869,14 @@ function PageContent({ draft, page }: { draft: MemoDraft; page: PreviewPage }) {
 
 export function MemoPreview({
   draft,
+  pages,
   onNavigateField,
 }: {
   draft: MemoDraft;
+  pages: PreviewPage[];
   onNavigateField?: (fieldId: string) => unknown;
 }) {
-  const pages = paginateMemoDraft(draft);
+
 
   function navigateFromPreview(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return;
@@ -893,7 +895,7 @@ export function MemoPreview({
       }}
     >
       {pages.map((page, index) => (
-        <div key={page.id} className="origin-top">
+        <div key={page.id} className="origin-top preview-sheet" style={{ "--sheet-height": page.orientation === "landscape" ? "794px" : "1123px" } as React.CSSProperties}>
           <PageContainer orientation={page.orientation} kind={page.kind}>
             <HeaderFooterRenderer
               pageNumber={index + 1}

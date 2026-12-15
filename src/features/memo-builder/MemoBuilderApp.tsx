@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { DragEndEvent } from "@dnd-kit/core";
 import {
@@ -49,9 +49,10 @@ import {
   createDevelopmentRow,
   createScenarioRow,
   createSignerRow,
+  createInitialMemoDraft,
   normalizeMemoDraft,
 } from "@/templates/bcaMemoTemplate";
-import { generateMemoDocxBlob, memoDocxFileName } from "@/docx/generateDocx";
+
 import { paginateMemoDraft } from "@/pagination/paginate";
 import { useMemoDraftStore } from "@/store/useMemoDraftStore";
 import { generateMomJsonToMemoDraft } from "@/utils/generateMomJsonToMemoDraft";
@@ -91,6 +92,7 @@ import { createId } from "@/utils/ids";
 import { hasMeaningfulDraftContent } from "@/utils/draftContent";
 import {
   clearAutosavedDraft,
+  savedDrafts,
   readAutosavedDraft,
   writeAutosavedDraft,
   type AutosavedDraft,
@@ -342,7 +344,7 @@ function jumpToValidationIssue(issues: ValidationIssue[]) {
   const firstIssue = issues[0];
   if (!firstIssue) return;
 
-  if (focusEditorField(firstIssue.id)) return;
+  if (focusEditorField(firstIssue.id) && !firstIssue.id.startsWith("scenario-")) return;
 
   window.dispatchEvent(new CustomEvent(FIELD_NAVIGATION_EVENT, { detail: { fieldId: firstIssue.id } }));
   window.setTimeout(() => {
@@ -1949,7 +1951,8 @@ type DeleteSelectionTarget = {
   parentKey?: string;
 };
 
-function AppendixPanel({
+const noIssues: ValidationIssue[] = [];
+const AppendixPanel = memo(function AppendixPanel({
   rows,
   updateDraft,
   validationIssues,
@@ -1967,6 +1970,8 @@ function AppendixPanel({
   const [scenarioImportError, setScenarioImportError] = useState("");
   const [workbookPreview, setWorkbookPreview] = useState<ScenarioWorkbookPreview | null>(null);
   const [selectedWorkbookSheet, setSelectedWorkbookSheet] = useState("");
+  const [bulkPic, setBulkPic] = useState("");
+  const [bulkDate, setBulkDate] = useState("");
   const [bulkDeleteMode, setBulkDeleteMode] = useState(false);
   const [selectedDeleteTargets, setSelectedDeleteTargets] = useState<Set<string>>(new Set());
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -2692,7 +2697,7 @@ function AppendixPanel({
 
   function scenarioEditor(row: ScenarioRow, rowIndex: number) {
     const scenarioOpen = detailOpen(`scenario:${row.id}`, true);
-    const editorMounted = mountedScenarioEditors[row.id] ?? true;
+    const editorMounted = mountedScenarioEditors[row.id] ?? (rows.length <= 12);
     const mountEditor = (fieldId: string) => {
       setMountedScenarioEditors((current) => ({ ...current, [row.id]: true }));
       window.requestAnimationFrame(() => {
@@ -2746,7 +2751,7 @@ function AppendixPanel({
         </summary>
         {scenarioOpen ? (
           <div className="grid gap-3 border-t border-slate-200 p-3">
-            <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(160px,0.62fr)]">
+            <div className="scenario-fields grid min-w-0 items-start gap-3">
               <FieldLabel label="Skenario" fieldId={`scenario-text-${row.id}`} required asGroup>
                 {editorMounted ? (
                   <RichTextEditor
@@ -2972,6 +2977,7 @@ function AppendixPanel({
               variant={bulkDeleteMode ? "danger" : "secondary"}
               onClick={() => {
                 if (!bulkDeleteMode) {
+                  setBulkPic(""); setBulkDate("");
                   setBulkDeleteMode(true);
                   setSelectedDeleteTargets(new Set());
                   return;
@@ -2984,7 +2990,7 @@ function AppendixPanel({
               className="h-11"
             >
               <Trash2 size={16} />
-              {bulkDeleteMode ? `Hapus (${selectedDeleteRows.size})` : "Hapus"}
+              {bulkDeleteMode ? `Hapus (${selectedDeleteRows.size})` : "Edit / Hapus"}
             </IconButton>
             {bulkDeleteMode ? (
               <IconButton
@@ -3020,7 +3026,17 @@ function AppendixPanel({
           aria-live="polite"
           data-appendix-bulk-delete-status
         >
-          <span>Pilih tanggal, bagian, subbagian, atau skenario yang ingin dihapus.</span>
+          <span>Pilih baris untuk diedit atau dihapus. Tanggal hanya dapat diubah untuk grup lengkap.</span>
+          <input placeholder="PIC baru" aria-label="PIC baru" className="rounded-lg p-2" value={bulkPic} onChange={e => setBulkPic(e.target.value)} />
+          <input type="date" aria-label="Tanggal baru" className="rounded-lg p-2" value={bulkDate} onChange={e => setBulkDate(e.target.value)} />
+          <button type="button" className="rounded-lg bg-blue-900 p-2 text-white disabled:opacity-40"
+            disabled={!selectedDeleteRows.size || (!bulkPic.trim() && !bulkDate) || (!!bulkDate && groups.some(group =>
+              group.rows.some(row => selectedDeleteRows.has(row.id)) && !group.rows.every(row => selectedDeleteRows.has(row.id))))}
+            onClick={() => {
+              setRows(rows.map(row => selectedDeleteRows.has(row.id) ? {...row, pic: bulkPic.trim() || row.pic,
+                ...(bulkDate ? {startDate: bulkDate, endDate: bulkDate, dates: [bulkDate]} : {})} : row), true);
+              setBulkDeleteMode(false); setSelectedDeleteTargets(new Set());
+            }}>Terapkan perubahan</button>
           <span className="font-bold">{selectedDeleteRows.size} skenario dipilih</span>
         </div>
       ) : null}
@@ -3289,7 +3305,7 @@ function AppendixPanel({
           <p className="font-bold">Generate Docx ditahan. Field mandatory berikut masih kosong:</p>
           <ul className="mt-2 grid gap-1">
             {validationIssues.map((issue) => (
-              <li key={issue.id} data-validation-issue-id={issue.id}>- {issue.label}</li>
+              <li key={issue.id} data-validation-issue-id={issue.id}><button type="button" className="text-left hover:underline" onClick={() => jumpToValidationIssue([issue])}>- {issue.label}</button></li>
             ))}
           </ul>
         </div>
@@ -3351,7 +3367,7 @@ function AppendixPanel({
       />
     </Panel>
   );
-}
+});
 
 export function MemoBuilderApp() {
   const appRootRef = useRef<HTMLElement>(null);
@@ -3364,7 +3380,11 @@ export function MemoBuilderApp() {
   const [draftFileError, setDraftFileError] = useState("");
   const [exportError, setExportError] = useState("");
   const [pendingDraftImport, setPendingDraftImport] = useState<MemoDraft | null>(null);
-  const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [replacement, setReplacement] = useState<MemoDraft | null>(null);
+  const [removeItem, setRemoveItem] = useState<AutosavedDraft | null>(null);
+  const [historyItems, setHistoryItems] = useState<AutosavedDraft[] | null>(null);
+  const [showIssues, setShowIssues] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [commentMode, setCommentMode] = useState(false);
   const [commentDialog, setCommentDialog] = useState<CommentDialogState | null>(null);
@@ -3375,6 +3395,8 @@ export function MemoBuilderApp() {
   const [identityInput, setIdentityInput] = useState("");
   const [powerAppsContext, setPowerAppsContext] = useState<PowerAppsLaunchContext | null>(null);
   const [requestedRoomId, setRequestedRoomId] = useState("");
+  const [fitPreview, setFitPreview] = useState(false);
+  const previewRef = useRef<HTMLDivElement>(null);
   const [editorPanePercent, setEditorPanePercent] = useState(40);
   const [hasDraftContent, setHasDraftContent] = useState(false);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -3382,6 +3404,15 @@ export function MemoBuilderApp() {
   const [recoveryChecked, setRecoveryChecked] = useState(false);
   const draft = useMemoDraftStore((state) => state.draft);
   const hasLoaded = useMemoDraftStore((state) => state.hasLoaded);
+  useEffect(() => {
+    const pane = previewRef.current;
+    if (!pane) return;
+    const observer = new ResizeObserver(([entry]) => {
+      pane.style.setProperty("--sheet-scale", String(Math.min(1, entry.contentRect.width / 1144)));
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [hasLoaded]);
   const localDraftError = useMemoDraftStore((state) => state.error);
   const updateDraft = useMemoDraftStore((state) => state.updateDraft);
   const updateMetadata = useMemoDraftStore((state) => state.updateMetadata);
@@ -3402,6 +3433,14 @@ export function MemoBuilderApp() {
     powerAppsContext,
   );
 
+  const changeLetterReset = useCallback((value: boolean) => {
+    updateDraft(current => ({
+      ...current,
+      scenarioLetterResetPerDate: value,
+      appendixScenarios: value ? clearManualSectionCodes(current.appendixScenarios) : current.appendixScenarios,
+    }), true);
+  }, [updateDraft]);
+  const validationIssues = useMemo(() => validateMemoDraft(draft), [draft]);
   const pages = useMemo(() => paginateMemoDraft(draft), [draft]);
 
   useEffect(() => {
@@ -3413,7 +3452,7 @@ export function MemoBuilderApp() {
     // with the join flow and restore unrelated solo work. Reading storage and
     // opening the dialog in a deferred task keeps hydration markup identical.
     const timer = window.setTimeout(() => {
-      const hasRoomParam = new URL(window.location.href).searchParams.has("room");
+      const hasRoomParam = new URL(window.location.href).searchParams.get("room")?.trim();
       if (!hasRoomParam) {
         const candidate = readAutosavedDraft();
         if (candidate) setRecoveryCandidate(candidate);
@@ -3424,13 +3463,13 @@ export function MemoBuilderApp() {
   }, []);
 
   useLeaveGuard({
-    enabled: hasLoaded && !collaboration.active && !recoveryCandidate,
+    enabled: hasLoaded && recoveryChecked && !requestedRoomId && !collaboration.active && !recoveryCandidate,
     shouldWarn: () => hasMeaningfulDraftContent(draft),
     onBeforeWarn: () => writeAutosavedDraft(draft),
   });
 
-  useDraftAutosave(draft, {
-    enabled: hasLoaded && recoveryChecked && !recoveryCandidate && !collaboration.active,
+  const storageFailed = useDraftAutosave(draft, {
+    enabled: hasLoaded && !requestedRoomId && recoveryChecked && !recoveryCandidate && !collaboration.active,
   });
 
   useEffect(() => {
@@ -3445,14 +3484,6 @@ export function MemoBuilderApp() {
       ? "• Memo Generator"
       : "Memo Generator";
   }, [hasDraftContent, collaboration.active]);
-
-  const collaborationWasActiveRef = useRef(false);
-  useEffect(() => {
-    if (collaboration.active && !collaborationWasActiveRef.current) {
-      clearAutosavedDraft();
-    }
-    collaborationWasActiveRef.current = collaboration.active;
-  }, [collaboration.active]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -3567,7 +3598,16 @@ export function MemoBuilderApp() {
     queueMicrotask(() => commitEditSession(key));
   }
 
+  function snapshot() {
+    if (!collaboration.active && !writeAutosavedDraft(draft, true)) {
+      setDraftFileError("Cadangan lokal gagal. Simpan JSON dan periksa ruang penyimpanan.");
+      return false;
+    }
+    return true;
+  }
+
   function saveDraftData() {
+    snapshot();
     downloadBlob(
       new Blob([JSON.stringify(draft, null, 2)], { type: "application/json" }),
       `${safeFilePart(draft.metadata.projectName)}_MEMO.json`,
@@ -3575,10 +3615,11 @@ export function MemoBuilderApp() {
   }
 
   function performResetDraft() {
+    setHistoryItems(null);
     resetDraft();
     clearAutosavedDraft();
     setResetDialogOpen(false);
-    setValidationIssues([]);
+    setShowIssues(false);
     setDraftFileError("");
     setExportError("");
   }
@@ -3593,9 +3634,10 @@ export function MemoBuilderApp() {
 
   function restoreRecoveredDraft() {
     if (!recoveryCandidate) return;
+    writeAutosavedDraft(recoveryCandidate.draft);
     replaceDraft(recoveryCandidate.draft, "loaded");
     setRecoveryCandidate(null);
-    setValidationIssues([]);
+    setShowIssues(false);
     setDraftFileError("");
     setExportError("");
   }
@@ -3605,10 +3647,24 @@ export function MemoBuilderApp() {
     setRecoveryCandidate(null);
   }
 
+  function requestImport(nextDraft: MemoDraft) {
+    if (collaboration.active || hasMeaningfulDraftContent(useMemoDraftStore.getState().draft)) {
+      setReplacement(nextDraft);
+    } else acceptImport(nextDraft);
+  }
+
+  function acceptImport(nextDraft: MemoDraft) {
+    setReplacement(null);
+    if (nextDraft.reviewComments.length) setPendingDraftImport(nextDraft);
+    else completeDraftImport(nextDraft);
+  }
+
   function completeDraftImport(nextDraft: MemoDraft) {
+    if (!snapshot()) { setPendingDraftImport(null); return; }
+    setHistoryItems(null);
     importDraft(nextDraft);
     setPendingDraftImport(null);
-    setValidationIssues([]);
+    setShowIssues(false);
     setDraftFileError("");
   }
 
@@ -3631,16 +3687,25 @@ export function MemoBuilderApp() {
     try {
       const text = await file.text();
       const payload = parseJsonStrippingExcelCarriageReturns(text) as Record<string, unknown>;
-      const mapped =
-        payload.appendixScenarios || payload.metadata ? payload : generateMomJsonToMemoDraft(payload);
-      const normalized = normalizeMemoDraft(mapped as Partial<MemoDraft>);
-
-      if (normalized.reviewComments.length) {
-        setPendingDraftImport(normalized);
-      } else {
-        completeDraftImport(normalized);
+      const record = (value: unknown): value is Record<string, unknown> =>
+        !!value && typeof value === "object" && !Array.isArray(value);
+      if (!record(payload)) throw new Error("File bukan draft Memo atau MOM.");
+      const metadata = payload.metadata;
+      const memo = record(metadata) &&
+        ["projectName", "memoType", "perihal", "bureau"].some(key => key in metadata);
+      const scenarios = payload.appendixScenarios;
+      const validRows = (rows: unknown, keys: string[]) => Array.isArray(rows) && rows.length > 0 &&
+        rows.every(row => record(row) && keys.some(key => key in row));
+      const appendix = validRows(scenarios, ["scenario", "expectedResult"]);
+      const mom = ["projectName","project","namaProject"].some(key => typeof payload[key] === "string") ||
+        ["scenarios","items","agenda"].some(key => validRows(payload[key], ["scenario","skenario","activity","aktivitas"]));
+      if ((!memo && !appendix && !mom) || (scenarios !== undefined && !Array.isArray(scenarios))) {
+        throw new Error("Struktur JSON tidak dikenali. Pilih draft Memo atau MOM.");
       }
+      const mapped = memo || appendix ? payload : generateMomJsonToMemoDraft(payload);
       setDraftFileError("");
+      requestImport(normalizeMemoDraft(mapped as Partial<MemoDraft>));
+
     } catch (error) {
       setDraftFileError(
         error instanceof Error ? error.message : "File draft tidak dapat dibaca.",
@@ -3652,8 +3717,8 @@ export function MemoBuilderApp() {
   }
 
   async function exportDocx() {
-    const issues = validateMemoDraft(draft);
-    setValidationIssues(issues);
+    const issues = validationIssues;
+    setShowIssues(true);
     if (issues.length) {
       window.requestAnimationFrame(() => jumpToValidationIssue(issues));
       return;
@@ -3662,9 +3727,10 @@ export function MemoBuilderApp() {
     setIsExporting(true);
     setExportError("");
     try {
+      const { generateMemoDocxBlob, memoDocxFileName } = await import("@/docx/generateDocx");
       const blob = await generateMemoDocxBlob(draft);
       downloadBlob(blob, memoDocxFileName(draft));
-      setValidationIssues([]);
+      setShowIssues(false);
     } catch (error) {
       setExportError(
         error instanceof Error ? error.message : "Dokumen Word gagal dibuat.",
@@ -3832,6 +3898,7 @@ export function MemoBuilderApp() {
   function cancelIdentityDialog() {
     if (identityDialog?.action === "join-collab") {
       collaboration.leave();
+      setRequestedRoomId("");
     }
     setIdentityDialog(null);
     setIdentityInput("");
@@ -4085,6 +4152,7 @@ export function MemoBuilderApp() {
           </div>
         </div>
       </header>
+      {storageFailed && <p role="alert" className="p-3 text-red-700">Autosave gagal. Klik Save untuk menyimpan JSON.</p>}
       {draftFileError || exportError || localDraftError ? (
         <div
           className="mx-4 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800"
@@ -4096,6 +4164,58 @@ export function MemoBuilderApp() {
         </div>
       ) : null}
 
+      <div data-review-ignore className="mx-4 mt-3 flex flex-wrap gap-4 text-sm font-semibold text-blue-900">
+        <button type="button" onClick={() => { setShowIssues(true); jumpToValidationIssue(validationIssues); }}>
+          {validationIssues.length ? validationIssues.length + " isian perlu dicek" : "Semua isian wajib lengkap"}
+        </button>
+        {!collaboration.active && <>
+          <button type="button" onClick={() => setHistoryItems(historyItems ? null : savedDrafts())}>Riwayat</button>
+          <button type="button" onClick={() => setDuplicateOpen(!duplicateOpen)}>Duplikat memo</button>
+        </>}
+      </div>
+      {duplicateOpen && !collaboration.active && (
+        <form data-review-ignore className="mx-4 mt-2 flex flex-wrap items-center gap-4 rounded-xl bg-white p-4 text-sm"
+          onSubmit={event => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            const blank = createInitialMemoDraft();
+            setDuplicateOpen(false);
+            requestImport({
+              ...draft, id: blank.id, reviewComments: [], reviewAuditLog: [],
+              metadata: {...draft.metadata, noMemo: blank.metadata.noMemo, releaseDate: blank.metadata.releaseDate,
+                projectName: draft.metadata.projectName + " (Salinan)", autoPerihal: true},
+              ...(!fields.has("people") && {recipients: blank.recipients, ccRecipients: blank.ccRecipients,
+                contacts: blank.contacts, signers: blank.signers, initials: blank.initials}),
+              ...(!fields.has("schedule") && {pilotSchedule: blank.pilotSchedule, activities: blank.activities}),
+              ...(!fields.has("appendix") && {appendixScenarios: blank.appendixScenarios}),
+            });
+          }}>
+          <strong>Ikut salin</strong>
+          <label><input name="people" type="checkbox" defaultChecked /> Penerima, PIC dan penanda tangan</label>
+          <label><input name="schedule" type="checkbox" defaultChecked /> Jadwal dan aktivitas</label>
+          <label><input name="appendix" type="checkbox" defaultChecked /> Skenario beserta tanggal dan PIC</label>
+          <button type="submit" className="rounded-lg bg-blue-900 p-2 text-white">Buat salinan</button>
+          <button type="button" onClick={() => setDuplicateOpen(false)}>Batal</button>
+        </form>
+      )}
+      {historyItems && !collaboration.active && <section data-review-ignore className="mx-4 mt-2 rounded-xl bg-white p-4 text-sm">
+        <h2 className="font-bold">Draft lokal dan 5 versi terakhir</h2>
+        {!historyItems.length && <p>Belum ada versi tersimpan.</p>}
+        {historyItems.map(item => <div className="flex items-center justify-between gap-2" key={item.key}><button type="button" className="block py-2 text-blue-900 hover:underline"
+          onClick={() => {setHistoryItems(null); requestImport(item.draft);}}>
+          {item.draft.metadata.projectName || "Tanpa nama"} · {new Date(item.savedAt).toLocaleString("id-ID")}
+        </button>
+          <button type="button" className="text-red-700" onClick={() => setRemoveItem(item)}>Hapus versi</button>
+        </div>)}
+      </section>}
+      <ConfirmActionDialog open={!!removeItem} title="Hapus versi lokal?"
+        description="Hanya cadangan yang dipilih akan dihapus. Isi editor tetap sama."
+        confirmLabel="Hapus versi lokal" onCancel={() => setRemoveItem(null)}
+        onConfirm={() => {
+          if (removeItem) clearAutosavedDraft(removeItem.key, removeItem.savedAt);
+          setHistoryItems(savedDrafts());
+          setRemoveItem(null);
+        }} />
       <div
         ref={splitContainerRef}
         className="grid w-full gap-4 px-3 py-4 xl:grid-cols-[minmax(0,var(--editor-pane))_12px_minmax(0,var(--preview-pane))] xl:gap-0 xl:px-4"
@@ -4323,17 +4443,9 @@ export function MemoBuilderApp() {
           <AppendixPanel
             rows={draft.appendixScenarios}
             updateDraft={updateDraft}
-            validationIssues={validationIssues}
+            validationIssues={showIssues ? validationIssues : noIssues}
             letterResetPerDate={draft.scenarioLetterResetPerDate}
-            onLetterResetPerDateChange={(value) =>
-              updateDraft((current) => ({
-                ...current,
-                scenarioLetterResetPerDate: value,
-                appendixScenarios: value
-                  ? clearManualSectionCodes(current.appendixScenarios)
-                  : current.appendixScenarios,
-              }), true)
-            }
+            onLetterResetPerDateChange={changeLetterReset}
           />
         </div>
 
@@ -4366,18 +4478,20 @@ export function MemoBuilderApp() {
           data-preview-pane
           className="sticky top-[112px] max-h-[calc(100dvh-128px)] min-w-0 self-start overflow-hidden rounded-[22px] border border-[#c9d3df] bg-[#f7f9fc] shadow-[0_18px_40px_rgba(31,45,61,0.08)] xl:ml-2"
         >
-          <div className="max-h-[calc(100dvh-128px)] overflow-auto">
+          <div ref={previewRef} className="max-h-[calc(100dvh-128px)] overflow-auto">
             <div className="flex items-center justify-between border-b border-[#c9d3df] bg-white px-5 py-3">
               <div>
                 <h2 className="text-sm font-bold text-[#0f2d4a]">Preview</h2>
+                <button type="button" className="text-xs text-blue-900 underline" aria-pressed={fitPreview}
+                  onClick={() => setFitPreview(value => !value)}>{fitPreview ? "Ukuran asli" : "Sesuaikan lebar"}</button>
               </div>
               <span className="inline-flex items-center gap-2 rounded-[12px] bg-[#d9e8f5] px-2.5 py-1 text-xs font-medium text-[#0f2d4a] ring-1 ring-[#c9d3df]">
                 <FileText size={14} />
                 {pages.length} pages
               </span>
             </div>
-            <div className="min-w-[1144px]">
-              <MemoPreview draft={draft} onNavigateField={navigatePreviewField} />
+            <div className="min-w-[1144px]" style={{zoom: fitPreview ? "var(--sheet-scale, 1)" : 1}}>
+              <MemoPreview pages={pages} draft={draft} onNavigateField={navigatePreviewField} />
             </div>
           </div>
         </aside>
@@ -4425,6 +4539,10 @@ export function MemoBuilderApp() {
         onRestore={restoreRecoveredDraft}
         onDiscard={discardRecoveredDraft}
       />
+      <ConfirmActionDialog open={!!replacement} title="Ganti draft aktif?"
+        description={collaboration.active ? "Isi room akan berubah untuk semua peserta." : "Draft aktif akan dicadangkan ke Riwayat sebelum diganti."}
+        confirmLabel="Ganti draft" onConfirm={() => replacement && acceptImport(replacement)}
+        onCancel={() => setReplacement(null)} />
       <ConfirmActionDialog
         open={resetDialogOpen}
         title="Reset draft?"

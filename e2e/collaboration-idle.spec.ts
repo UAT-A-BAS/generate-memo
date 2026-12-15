@@ -137,10 +137,7 @@ async function startCollaboration(page: Page) {
   await identityDialog.getByRole("button", { name: "Lanjut" }).click();
   await expect(page.getByRole("button", { name: "Restart Collab" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__memoWs.instances.length)).toBeGreaterThan(0);
-  await page.waitForTimeout(80);
-  await page.evaluate(() => {
-    window.__memoWs.closes = [];
-  });
+  // Each page owns a fresh socket log. Never erase a close that already fired.
   return page.evaluate(() => window.__memoWs.instances.length);
 }
 
@@ -357,7 +354,8 @@ test("the first edit after idle wins over the stale reconnect snapshot", async (
 });
 
 test("collaboration closes the WebSocket after the hidden-tab grace period", async ({ page }) => {
-  await installFakeCollaborationSocket(page);
+  // Isolate visibility changes from the ordinary idle timer.
+  await installFakeCollaborationSocket(page, "", { idleMs: 60_000 });
   const baselineSockets = await startCollaboration(page);
 
   await page.evaluate(() => {

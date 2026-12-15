@@ -55,8 +55,8 @@ export function DraftRecoveryDialog({
               Draft tersimpan ditemukan
             </h2>
             <p id="draft-recovery-description" className="mt-2 text-sm font-medium leading-6 text-[#5b6778]">
-              Draft yang belum dibagikan lewat collab tersimpan otomatis
-              {savedAt ? ` pada ${savedAt}` : ""}. Pulihkan untuk melanjutkan, atau mulai dari memo kosong.
+              <strong>{candidate.draft.metadata.projectName || "Tanpa nama"}</strong> tersimpan otomatis
+              {savedAt ? ` pada ${savedAt}` : ""}. Pulihkan untuk melanjutkan, atau mulai dari memo kosong. Draft lain tersedia di Riwayat.
             </p>
           </div>
         </div>

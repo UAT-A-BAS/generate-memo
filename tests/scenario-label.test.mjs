@@ -5,7 +5,7 @@ import test from "node:test";
 // and single-section-title behaviours by reading the exported paginate symbols
 // through the TS->JS compile only if available; here we assert the data shape
 // contracts that the pagination engine relies on.
-import { alphaIndex } from "../src/utils/scenarioHierarchy.ts" assert { type: "ts" };
+import { alphaIndex } from "../src/utils/scenarioHierarchy.ts";
 
 test("alphaIndex zero-based to A, B, Z, AA", () => {
   assert.equal(alphaIndex(0), "A");

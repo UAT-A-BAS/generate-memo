@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { MemoDraft } from "@/types/memo";
 import { writeAutosavedDraft } from "@/utils/draftAutosave";
 
@@ -13,10 +13,11 @@ const AUTOSAVE_DEBOUNCE_MS = 600;
  * closes the tab before the debounce fires.
  */
 export function useDraftAutosave(draft: MemoDraft, { enabled }: { enabled: boolean }) {
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!enabled) return;
 
-    const flush = () => writeAutosavedDraft(draft);
+    const flush = () => setFailed(!writeAutosavedDraft(draft));
     const handleVisibilityChange = () => {
       if (document.hidden) flush();
     };
@@ -31,4 +32,5 @@ export function useDraftAutosave(draft: MemoDraft, { enabled }: { enabled: boole
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [draft, enabled]);
+  return enabled && failed;
 }

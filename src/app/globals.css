@@ -275,3 +275,37 @@ body.is-review-commenting [data-field-id]:hover {
     break-after: page;
   }
 }
+
+[data-scenario-row] { container-type: inline-size; }
+.scenario-fields { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.scenario-fields > *, .scenario-fields textarea { min-width: 0; width: 100%; }
+@container (min-width: 510px) {
+  .scenario-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scenario-fields > :last-child { grid-column: 1 / -1; }
+}
+@container (min-width: 730px) {
+  .scenario-fields { grid-template-columns: 1fr 1fr 160px; }
+  .scenario-fields > :last-child { grid-column: auto; }
+}
+main[data-suite-ui] > header h1 { font-size: 24px; white-space: nowrap; }
+@media (max-width: 760px) {
+  main[data-suite-ui] > header { position: static; margin: 8px; border-radius: 16px; }
+  main[data-suite-ui] > header > div { padding: 10px; gap: 6px; }
+  main[data-suite-ui] > header > div > div { justify-content: flex-start; }
+  #appendix-scenario-groups .relative.grid.min-w-0 { grid-template-columns: 26px minmax(0,1fr); padding: 2px; gap: 2px; }
+  #appendix-scenario-groups .relative.grid.min-w-0 > button { width: 26px; }
+  #appendix-scenario-groups :is(section, details) { padding-inline: 2px; min-width: 0; }
+  #appendix-scenario-groups summary { flex-wrap: wrap; }
+}
+@media screen {
+  .preview-sheet:nth-child(n+7) { content-visibility: auto; contain-intrinsic-height: auto var(--sheet-height); }
+}
+
+/* Reserve room for the personal-draft indicator without moving the preview. */
+@media (min-width: 1280px) and (max-width: 1540px) {
+  main[data-suite-ui] > header :is(button, [role="status"]) {
+    padding-inline: 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+}

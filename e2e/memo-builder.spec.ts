@@ -1324,6 +1324,7 @@ test("uses conditional numbering columns in memo tables", async ({ page }) => {
       },
     ],
   });
+  await page.getByRole("button", {name: "Ganti draft", exact: true}).click();
 
   await expect(
     page.locator("aside table").filter({ hasText: "Pengembangan" }).first().getByRole("columnheader", { name: "No." }),
@@ -1451,7 +1452,7 @@ test("bold toolbar applies after clearing all editor content", async ({ page }) 
   const editorShell = editor.locator("..").locator("..");
   await editor.click();
   await page.keyboard.type("Isi lama");
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
   await editorShell.getByRole("button", { name: "Bold" }).click();
   await page.keyboard.type("Tebal pengganti");
@@ -3050,7 +3051,7 @@ test("enter after bold starts plain text", async ({ page }) => {
   await editor.evaluate((node) => (node as HTMLElement).focus());
   await expect(editor).toBeFocused();
   await page.waitForTimeout(100);
-  await page.keyboard.press("Control+B");
+  await page.keyboard.press("ControlOrMeta+b");
   await page.waitForTimeout(100);
   await page.keyboard.type("Bold");
   await page.keyboard.press("Enter");
@@ -3683,8 +3684,8 @@ test("all memo calendars share grouped-date rules in preview and DOCX", async ({
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Buat dokumen Word cepat" }).click();
   const xml = await documentXmlFrom(await downloadPromise);
-  expect(xml).toContain(expected.replaceAll(" ", "\u00A0"));
-  const plainXmlText = xml.replace(/<[^>]+>/g, "").replaceAll("\u00A0", " ");
+  expect(xml).toContain(expected.replaceAll("-", "\u2011").replaceAll(" ", "\u00A0"));
+  const plainXmlText = xml.replaceAll("\u2011", "-").replace(/<[^>]+>/g, "").replaceAll("\u00A0", " ");
   expect(plainXmlText.split(expected).length - 1).toBeGreaterThanOrEqual(3);
   expect(xml).not.toContain("dan\u00A028\u00A0Agustus,\u00A0dan");
 });
@@ -4472,6 +4473,7 @@ test("closing sections stay together on their dedicated page", async ({ page }) 
     attachmentsEnabled: false,
     attachments: "",
   });
+  await page.getByRole("button", {name: "Ganti draft", exact: true}).click();
   await expect(closing).toHaveCSS("border-top-width", "1px");
 });
 
@@ -5422,4 +5424,51 @@ test("regression: table lists use Word numbering and independent lists restart a
   expect(numbering).toContain('<w:numFmt w:val="decimal"/>');
   expect(numbering).toContain('<w:start w:val="1"/>');
   expect(docxParagraphWith(xml, "Bullet asli")).not.toContain('>• ');
+});
+
+test("Load protects work and live validation follows edits", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button", {name:"Buat dokumen Word cepat"}).click();
+  const issue = page.locator('[data-validation-issue-id="projectName"]');
+  await expect(issue).toBeVisible();
+  const project = page.getByLabel("Nama Project");
+  await project.fill("Asli");
+  await expect(issue).toHaveCount(0);
+  await selectDraftFile(page, {unrelated:true});
+  await expect(page.locator("[data-draft-error]")).toBeVisible();
+  await expect(project).toHaveValue("Asli");
+  await selectDraftFile(page, completeDraft());
+  await page.getByRole("dialog").getByText("Batal").click();
+  await expect(project).toHaveValue("Asli");
+  await selectDraftFile(page, completeDraft());
+  await page.getByRole("button",{name:"Ganti draft"}).click();
+  await expect(project).toHaveValue(completeDraft().metadata.projectName);
+  await page.getByText("Riwayat",{exact:true}).click();
+  await page.getByRole("button",{name:/^Asli ·/}).first().click();
+  await page.getByRole("button",{name:"Ganti draft"}).click();
+  await expect(project).toHaveValue("Asli");
+});
+
+test("large JSON uses lightweight editors, supports bulk changes and copying", async ({page}) => {
+  await page.goto("/");
+  const base = completeDraft();
+  await importDraft(page,{...base,appendixScenarios:Array.from({length:100},(_,i)=>({...base.appendixScenarios[0],id:"big-"+i}))});
+  await expect(page.locator("[data-scenario-row]")).toHaveCount(100);
+  await expect(page.locator("[data-scenario-row] .ProseMirror")).toHaveCount(0);
+  await page.locator('[data-field-id="scenario-text-big-0"] button').click();
+  await expect(page.locator('[data-field-id="scenario-text-big-0"] .ProseMirror')).toBeFocused();
+  await page.locator("[data-appendix-bulk-delete]").click();
+  await page.getByRole("checkbox",{name:"Pilih tanggal 1"}).check();
+  await page.getByLabel("PIC baru").fill("Tim Baru");
+  await page.getByLabel("Tanggal baru").fill("2026-12-23");
+  await page.getByText("Terapkan perubahan").click();
+  await expect(page.locator('[data-field-id="scenario-pic-big-99"] textarea')).toHaveValue("Tim Baru");
+  await page.getByText("Sesuaikan lebar").click();
+  await expect.poll(() => page.locator("[data-preview-pane]>div").evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByText("Duplikat memo").click();
+  await page.locator('input[name="appendix"]').uncheck();
+  await page.getByText("Buat salinan").click();
+  await page.getByRole("button",{name:"Ganti draft"}).click();
+  await expect(page.getByLabel("Nama Project")).toHaveValue(/Salinan/);
+  await expect(page.locator("[data-scenario-row]")).toHaveCount(1);
 });

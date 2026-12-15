@@ -12,7 +12,7 @@ async function beforeUnloadPrevented(page: Page) {
 
 async function storedProjectName(page: Page) {
   return page.evaluate((key) => {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(sessionStorage.getItem("memo-builder-fresh:last-slot") || key);
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw) as { draft?: { metadata?: { projectName?: string } } };
@@ -52,7 +52,7 @@ test("filled then cleared field stops warning again", async ({ page }) => {
   await expect(page.getByText("Belum dibagikan", { exact: true })).toHaveCount(0);
 });
 
-test("recovery can be discarded and clears the local autosave", async ({ page }) => {
+test("starting fresh after reload clears this tab’s autosave", async ({ page }) => {
   await page.goto("http://localhost:3002");
   await page.getByLabel("Nama Project").fill("Draft Sementara");
   await expect.poll(() => storedProjectName(page)).toBe("Draft Sementara");
@@ -104,4 +104,23 @@ test("starting collaboration disables the tab-close warning", async ({ page }) =
 
   await expect(page.getByText("Belum dibagikan", { exact: true })).toHaveCount(0);
   await expect.poll(() => beforeUnloadPrevented(page)).toBe(false);
+});
+
+test("blank tabs and room links leave a personal backup intact", async ({ page, context }) => {
+  await page.goto("/");
+  const second = await context.newPage();
+  await second.goto("/");
+  await second.locator(".ProseMirror").first().waitFor();
+  await page.getByLabel("Nama Project").fill("Draft A");
+  await expect.poll(() => storedProjectName(page)).toBe("Draft A");
+  await second.close();
+  const room = await context.newPage();
+  await room.goto("/?room=local-test");
+  await expect(room.getByRole("dialog")).toBeVisible();
+  await room.waitForTimeout(850);
+  await expect.poll(() => storedProjectName(page)).toBe("Draft A");
+  await room.close();
+  await page.reload();
+  await page.getByRole("button", {name:"Pulihkan draft"}).click();
+  await expect(page.getByLabel("Nama Project")).toHaveValue("Draft A");
 });
